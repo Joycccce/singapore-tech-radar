@@ -47,7 +47,25 @@ Use `scripts/feishu_sync.py` when local official API credentials are configured.
 4. Review the proposed create/update counts.
 5. Run the same command with `--apply` only when the user explicitly requests sync.
 
-The script preserves existing `Status` and `Notes` during updates unless `--overwrite-status` or `--overwrite-notes` is explicitly supplied. It does not implement deletion.
+The script preserves existing `Status` and `Notes` during updates unless `--overwrite-status` or `--overwrite-notes` is explicitly supplied.
+
+## Past-event lifecycle
+
+Keep the main decision view filtered to `Date/Time` on or after today so past events are hidden, not immediately destroyed. Keep a separate `Past Events` view filtered to dates before today when the Feishu UI or connector supports view filters.
+
+Preview records whose event date is more than 30 days old:
+
+```bash
+python scripts/feishu_sync.py cleanup --older-than-days 30
+```
+
+Delete only the previewed records after explicit opt-in:
+
+```bash
+python scripts/feishu_sync.py cleanup --older-than-days 30 --apply --confirm-delete-past-events
+```
+
+Cleanup requires `Date/Time` to be a real Feishu DateTime field, refuses retention periods shorter than 30 days, writes a JSON backup before deleting, deletes in batches of at most 500, and reads the table back to verify deletion. Records with missing or invalid dates are skipped. Report the cutoff, eligible count, deleted count, skipped records, and backup path.
 
 ## Integration choices
 

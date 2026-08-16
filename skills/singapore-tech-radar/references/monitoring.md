@@ -21,3 +21,11 @@ A skill defines the workflow; it runs only when invoked manually or by a separat
 - When persistent state is unavailable, compare with records in the current conversation or supplied prior export. State that new-versus-existing detection may be incomplete.
 - Never duplicate an event merely because it appears on a new platform. Merge the new source and update changed facts.
 - Never remove a conflicting event. Add or update its `Conflict` value and leave the decision to the user.
+
+## Past-event lifecycle
+
+- Keep the normal Feishu decision view filtered to today and future dates. Keep a separate past-events view when supported.
+- Treat hiding as a view concern; do not rewrite scores, status, or notes merely because an event has passed.
+- Delete records only when their Feishu `Date/Time` is strictly older than 30 days and the user has opted into recurring deletion.
+- Run cleanup as a dry-run first, then apply it with the explicit confirmation flag. Back up eligible records before deletion and verify that the deleted IDs are absent afterward.
+- Skip records with missing or invalid dates instead of guessing.

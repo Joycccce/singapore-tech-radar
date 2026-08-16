@@ -17,5 +17,6 @@ __pycache__/
 # Local build artifacts
 *.zip
 retired-artifacts/
+.singapore-tech-radar-backups/
 .DS_Store
 Thumbs.db

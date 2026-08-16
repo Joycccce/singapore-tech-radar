@@ -31,6 +31,7 @@ flowchart LR
 - Flags class, work, calendar, and event-to-event conflicts without removing conflicting events.
 - Deduplicates cross-posted listings.
 - Supports optional, non-blocking Feishu/Lark Bitable synchronization.
+- Keeps the main Feishu view focused on upcoming events and supports guarded cleanup of events older than 30 days.
 
 ## Output schema
 
@@ -122,7 +123,23 @@ python skills/singapore-tech-radar/scripts/feishu_sync.py sync --input events.js
 python skills/singapore-tech-radar/scripts/feishu_sync.py sync --input events.json --apply
 ```
 
-The script preserves existing `Status` and `Notes` values during updates unless explicit overwrite options are supplied. It does not delete records.
+The sync operation preserves existing `Status` and `Notes` values during updates unless explicit overwrite options are supplied. It never deletes records; deletion is isolated in the separate opt-in cleanup command below.
+
+### Optional past-event cleanup
+
+Preview events whose verified `Date/Time` is more than 30 days old:
+
+```bash
+python skills/singapore-tech-radar/scripts/feishu_sync.py cleanup --older-than-days 30
+```
+
+After reviewing the preview and explicitly opting into deletion:
+
+```bash
+python skills/singapore-tech-radar/scripts/feishu_sync.py cleanup --older-than-days 30 --apply --confirm-delete-past-events
+```
+
+The cleanup command refuses retention periods shorter than 30 days, backs up eligible records before deletion, and verifies that deleted record IDs are gone. Configure the normal Feishu view to show dates after yesterday so past events stay hidden while the most recent 30 days remain recoverable from an all-records view.
 
 ## Privacy and security
 

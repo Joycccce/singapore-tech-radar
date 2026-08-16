@@ -97,3 +97,5 @@ State the date range searched, source families checked, important coverage gaps,
 Treat Feishu/Lark as the default database and sync destination, but never make it a prerequisite for discovery or recommendations. If no connector, API credentials, webhook, or authorized browser session is available, return a paste-ready table or CSV-shaped data and concise setup guidance. Do not fabricate a successful sync.
 
 When `scripts/feishu_sync.py` and a local `.env.local` are available, run `python scripts/feishu_sync.py check` before the first sync. Prepare events as a JSON array using the required field names, run `sync --input <file>` as a dry-run, then use `sync --input <file> --apply` only with explicit sync intent. Never print or package `.env.local`.
+
+Keep past events out of the main decision view through a Feishu date filter. Use the bundled `cleanup` command only after explicit deletion opt-in; preview first, retain at least 30 days, back up eligible rows, and verify every deletion. See [references/feishu-lark-sync.md](references/feishu-lark-sync.md).
