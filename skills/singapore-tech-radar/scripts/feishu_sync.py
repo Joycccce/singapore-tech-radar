@@ -11,7 +11,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -128,6 +128,21 @@ def list_fields(token: str, config: dict[str, str]) -> list[dict[str, Any]]:
 def list_records(token: str, config: dict[str, str]) -> list[dict[str, Any]]:
     path = f"/bitable/v1/apps/{config['FEISHU_BASE_TOKEN']}/tables/{config['FEISHU_TABLE_ID']}/records"
     return paged_items(token, path, 500)
+
+
+def delete_record_ids(token: str, config: dict[str, str], record_ids: list[str]) -> int:
+    path = (
+        f"/bitable/v1/apps/{config['FEISHU_BASE_TOKEN']}"
+        f"/tables/{config['FEISHU_TABLE_ID']}/records/batch_delete"
+    )
+    for start in range(0, len(record_ids), 500):
+        request_json(
+            "POST",
+            path,
+            token=token,
+            payload={"records": record_ids[start : start + 500]},
+        )
+    return len(record_ids)
 
 
 def text_value(value: Any) -> str:
@@ -270,6 +285,89 @@ def read_events(path: Path) -> list[dict[str, Any]]:
     return data
 
 
+def cleanup_past_events(
+    token: str,
+    config: dict[str, str],
+    *,
+    older_than_days: int,
+    apply: bool,
+    confirm_delete: bool,
+    backup_dir: Path,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    if older_than_days < 30:
+        raise FeishuError("Cleanup retention must be at least 30 days")
+    if apply and not confirm_delete:
+        raise FeishuError("Use --confirm-delete-past-events with --apply")
+
+    checked_at = now or datetime.now(tz=SINGAPORE)
+    if checked_at.tzinfo is None:
+        checked_at = checked_at.replace(tzinfo=SINGAPORE)
+    cutoff = checked_at.astimezone(SINGAPORE) - timedelta(days=older_than_days)
+    cutoff_ms = int(cutoff.timestamp() * 1000)
+    records = list_records(token, config)
+    eligible: list[dict[str, Any]] = []
+    skipped: list[dict[str, str]] = []
+
+    for record in records:
+        fields = record.get("fields", {})
+        event_name = text_value(fields.get("Event")) or "Unnamed event"
+        raw_date = fields.get("Date/Time")
+        try:
+            event_ms = timestamp_ms(raw_date)
+        except FeishuError:
+            skipped.append({"event": event_name, "reason": "missing or invalid Date/Time"})
+            continue
+        if event_ms < cutoff_ms:
+            eligible.append({
+                "record_id": str(record.get("record_id", "")),
+                "event": event_name,
+                "event_timestamp_ms": event_ms,
+                "record": record,
+            })
+
+    record_ids = [item["record_id"] for item in eligible if item["record_id"]]
+    backup_path: Path | None = None
+    deleted = 0
+    if apply and record_ids:
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        timestamp = checked_at.astimezone(SINGAPORE).strftime("%Y%m%d-%H%M%S")
+        backup_path = backup_dir / f"feishu-past-events-{timestamp}.json"
+        backup_path.write_text(
+            json.dumps({
+                "created_at": checked_at.isoformat(),
+                "cutoff": cutoff.isoformat(),
+                "older_than_days": older_than_days,
+                "records": [item["record"] for item in eligible],
+            }, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        deleted = delete_record_ids(token, config, record_ids)
+        remaining_ids = {str(record.get("record_id", "")) for record in list_records(token, config)}
+        not_deleted = sorted(set(record_ids) & remaining_ids)
+        if not_deleted:
+            raise FeishuError("Deletion verification failed for record IDs: " + ", ".join(not_deleted))
+
+    return {
+        "mode": "apply" if apply else "dry-run",
+        "checked_at": checked_at.astimezone(SINGAPORE).isoformat(),
+        "cutoff": cutoff.isoformat(),
+        "older_than_days": older_than_days,
+        "eligible_count": len(record_ids),
+        "deleted_count": deleted,
+        "backup": str(backup_path) if backup_path else None,
+        "eligible": [
+            {
+                "record_id": item["record_id"],
+                "event": item["event"],
+                "event_timestamp_ms": item["event_timestamp_ms"],
+            }
+            for item in eligible
+        ],
+        "skipped": skipped,
+    }
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--env", type=Path, default=Path(__file__).resolve().parents[1] / ".env.local")
@@ -280,6 +378,22 @@ def build_parser() -> argparse.ArgumentParser:
     sync.add_argument("--apply", action="store_true", help="Write changes; omitted means dry-run")
     sync.add_argument("--overwrite-status", action="store_true")
     sync.add_argument("--overwrite-notes", action="store_true")
+    cleanup = subparsers.add_parser(
+        "cleanup",
+        help="Preview or delete events whose Date/Time is older than the retention period",
+    )
+    cleanup.add_argument("--older-than-days", type=int, default=30)
+    cleanup.add_argument("--apply", action="store_true", help="Delete eligible records; omitted means dry-run")
+    cleanup.add_argument(
+        "--confirm-delete-past-events",
+        action="store_true",
+        help="Required safety acknowledgement when --apply is used",
+    )
+    cleanup.add_argument(
+        "--backup-dir",
+        type=Path,
+        default=Path.cwd() / ".singapore-tech-radar-backups",
+    )
     return parser
 
 
@@ -301,6 +415,21 @@ def main() -> int:
                 "missing_fields": missing,
             }, ensure_ascii=False, indent=2))
             return 0 if not missing else 2
+        if args.command == "cleanup":
+            if "Date/Time" in missing:
+                raise FeishuError("Cleanup requires the Date/Time field")
+            if int(field_map["Date/Time"].get("type", 0)) != 5:
+                raise FeishuError("Cleanup requires Date/Time to be a Feishu DateTime field")
+            result = cleanup_past_events(
+                token,
+                config,
+                older_than_days=args.older_than_days,
+                apply=args.apply,
+                confirm_delete=args.confirm_delete_past_events,
+                backup_dir=args.backup_dir,
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
         events = read_events(args.input)
         result = sync_events(
             token,
