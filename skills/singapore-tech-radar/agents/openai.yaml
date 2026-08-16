@@ -1,0 +1,4 @@
+interface:
+  display_name: "Singapore Tech Radar"
+  short_description: "Find high-value Singapore tech events"
+  default_prompt: "Use $singapore-tech-radar to find the best Singapore AI and tech events for the next 14 days, prioritizing free student-friendly options."
